@@ -1,0 +1,30 @@
+# repo-validator
+
+> Post-ship quality validator for claude-code-factory repos
+
+## Overview
+repo-validator is a CLI tool and K8s CronJob that validates GitHub repositories by cloning, building, testing, and scoring them on a 0-100 scale. It is the quality gate for the claude-code-factory autonomous software pipeline.
+
+## Scoring System
+- Compilation (30 pts): Can the repo build?
+- Tests (30 pts): Do tests exist and pass?
+- README (20 pts): Is documentation present and useful?
+- Code Quality (20 pts): Is there real code, not just scaffolding?
+
+## Commands
+- `repo-validator validate --repo owner/name` - Validate one repo
+- `repo-validator validate-all` - Validate all repos for configured owner
+- `repo-validator scores` - Show scores from Postgres
+- `repo-validator prune --dry-run` - Preview repos to archive/delete
+- `repo-validator serve` - HTTP API for scores
+
+## API Endpoints
+- GET /health
+- GET /scores
+- GET /scores/:owner/:repo
+
+## Integration
+This tool is designed to run as a K8s CronJob after claude-code-factory's mirror cycle. It stores scores in Postgres for dashboarding and uses the GitHub API + gh CLI for repo management.
+
+## Source
+https://github.com/timholm/repo-validator
