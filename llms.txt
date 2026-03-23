@@ -1,30 +1,58 @@
 # repo-validator
 
-> Post-ship quality validator for claude-code-factory repos
+> Post-ship quality gate for the claude-code-factory autonomous software pipeline
 
-## Overview
-repo-validator is a CLI tool and K8s CronJob that validates GitHub repositories by cloning, building, testing, and scoring them on a 0-100 scale. It is the quality gate for the claude-code-factory autonomous software pipeline.
+## What It Does
+repo-validator clones GitHub repositories, builds them, runs their tests, and assigns a quality score from 0-100. Repos scoring below the threshold (default 50) are automatically archived or deleted. It is designed to run unattended as a Kubernetes CronJob after each factory ship cycle.
 
-## Scoring System
-- Compilation (30 pts): Can the repo build?
-- Tests (30 pts): Do tests exist and pass?
-- README (20 pts): Is documentation present and useful?
-- Code Quality (20 pts): Is there real code, not just scaffolding?
+## Scoring Rubric (0-100)
+- Compilation (30 pts): Attempts `make build`, then falls back to language-native build commands (go build, cargo check, npm install). No recognized build system scores 5.
+- Tests (30 pts): Checks for test file existence across Go, Rust, JS/TS, and Python conventions (10 pts). Runs tests if possible (30 pts if passing).
+- README (20 pts): Checks for README presence and quality. Points for length (5+ non-empty lines), install/getting-started content, and usage/example content.
+- Code Quality (20 pts): Requires 100+ lines of real source code. Penalizes excessive TODO/FIXME/PLACEHOLDER comments. Rewards .gitignore and LICENSE presence.
 
-## Commands
-- `repo-validator validate --repo owner/name` - Validate one repo
-- `repo-validator validate-all` - Validate all repos for configured owner
-- `repo-validator scores` - Show scores from Postgres
-- `repo-validator prune --dry-run` - Preview repos to archive/delete
-- `repo-validator serve` - HTTP API for scores
+## Supported Languages
+Go (go.mod), Rust (Cargo.toml), Node.js (package.json), Python (test file detection), and any project with a Makefile. Source line counting covers: .go, .rs, .py, .js, .ts, .java, .c, .cpp, .h, .rb, .sh, .zig, .swift.
 
-## API Endpoints
-- GET /health
-- GET /scores
-- GET /scores/:owner/:repo
+## CLI Commands
+- `repo-validator validate --repo owner/name` -- Score a single repo, exit 1 if below threshold
+- `repo-validator validate-all` -- Score all repos for the configured GitHub owner
+- `repo-validator scores` -- Print latest scores from Postgres
+- `repo-validator prune [--dry-run] [--delete]` -- Archive or delete repos below threshold
+- `repo-validator serve [--port 8080]` -- Start HTTP API server for score queries
 
-## Integration
-This tool is designed to run as a K8s CronJob after claude-code-factory's mirror cycle. It stores scores in Postgres for dashboarding and uses the GitHub API + gh CLI for repo management.
+## HTTP API
+- GET /health -- Returns {"status":"ok"}
+- GET /scores -- JSON array of latest score per repo
+- GET /scores/{owner}/{repo} -- JSON object for one repo's latest score
+
+## Configuration (Environment Variables)
+- GITHUB_TOKEN: GitHub personal access token (required for private repos, validate-all, prune)
+- GITHUB_OWNER: GitHub user/org to validate (default: timholm)
+- POSTGRES_URL: PostgreSQL connection string (required for scores, prune, serve)
+- MIN_SCORE: Minimum passing score 0-100 (default: 50)
+- CLONE_DIR: Temp directory for cloning repos (default: OS temp dir)
+
+## Architecture
+Written in Go 1.22. Uses cobra for CLI, lib/pq for Postgres, and the standard library net/http for the API server. No ORMs, no frameworks. Scoring is deterministic and filesystem-based -- no LLM calls or external analysis APIs beyond the initial git clone.
+
+## Deployment
+Runs on Kubernetes in the `factory` namespace:
+- CronJob `repo-validator`: daily at 04:00 UTC (after factory mirror at 03:00)
+- CronJob `repo-pruner`: weekly on Sunday at 05:00 UTC
+- Deployment `repo-validator-api`: always-on HTTP server on NodePort 30084
+- Container image: ghcr.io/timholm/repo-validator:latest (Alpine + Go + git)
+
+## Database
+Auto-creates a `repo_scores` table in Postgres with columns: id, name, score, details_json (JSONB), validated_at. Indexed on name and score.
+
+## Integration Points
+- Upstream: claude-code-factory ships repos to GitHub
+- This tool: validates and scores those repos
+- Downstream: scores available via HTTP API for dashboards; pruner removes failures
 
 ## Source
-https://github.com/timholm/repo-validator
+- Repository: https://github.com/timholm/repo-validator
+- License: MIT
+- Language: Go
+- Install: `go install github.com/timholm/repo-validator@latest`
